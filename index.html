@@ -11,8 +11,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<script src="lib/zxing.min.js"></script>
-<script src="lib/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 :root{
   --bg:#f3f2f7; --panel:#ffffff; --fg:#17151f; --muted:#625e72; --line:#dcd9e6;
@@ -191,7 +191,7 @@ function locate(q){
   const z=q.adresse?zoneOfStreet(qc,streetKey(q.adresse)):null; if(z) return z;
   const r=CP_RULE[q.cp]||CP_RULE[qc+"0"];
   if(r&&r.length===1) return {zone:r[0],how:"Code postal "+q.cp};
-  if(r) return {zone:null,cands:r,how:"Code postal "+q.cp+" partagé : touchez la bonne zone ou photographiez l'étiquette"};
+  if(r) return {zone:null,cands:r,how:"Code postal "+q.cp+" partagé : touchez la bonne zone"};
   return {zone:null,cands:[],how:q.cp?"Code postal "+q.cp+" hors secteur":"Adresse non lue"};
 }
 function decide(q){
@@ -238,7 +238,7 @@ async function decodeCanvas(c,all){
 let ocrWorkerP=null;
 function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=ko;document.head.append(s)})}
 function getOcr(){
-  if(!ocrWorkerP) ocrWorkerP=(async()=>{ if(!window.Tesseract) await loadScript("lib/tesseract.min.js"); return await Tesseract.createWorker("fra",1,{workerPath:"./lib/worker.min.js",corePath:"./lib",langPath:"./lang",gzip:true}); })().catch(e=>{ocrWorkerP=null;throw e});
+  if(!ocrWorkerP) ocrWorkerP=(async()=>{ if(!window.Tesseract) await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"); return await Tesseract.createWorker("fra"); })().catch(e=>{ocrWorkerP=null;throw e});
   return ocrWorkerP;
 }
 function prep(src,max){
@@ -254,34 +254,13 @@ function grayContrast(c){
 const STREET_WORDS=/\b(RUE|AVENUE|AV|BD|BOULEVARD|CHEMIN|CH|ROUTE|RTE|IMPASSE|IMP|ALLEE|PLACE|TRAVERSE|MONTEE|QUARTIER|CORNICHE|DOMAINE|PARC|ZI|ZA|LOTISSEMENT|RESIDENCE|HAMEAU|SQUARE|COURS|PASSAGE|ESPLANADE|VOIE|PROMENADE)\b/;
 function bestStreetIn(line,c4){
   const toks=streetTok(line); if(!toks.length) return null; let best=null;
-  const toksX=toks.slice(); for(let i=0;i+1<toks.length;i++) toksX.push(toks[i]+toks[i+1]); // l'OCR coupe parfois un mot en deux (« DRAGU LENAN »)
   const typed=STREET_WORDS.test(line); // la ligne contient « rue », « chemin », « avenue »… : on tolère les fautes de lecture
   for(const cand of (BYCP[c4]||[])){
     let hit=0; const fz=typed&&(cand.toks.length>1||cand.toks[0].length>=6);
-    for(const ct of cand.toks){ if(toksX.some(t=>t===ct||(fz&&ct.length>=5&&lev(t,ct)<=1)||(fz&&ct.length>=8&&lev(t,ct)<=2))) hit++; }
+    for(const ct of cand.toks){ if(toks.some(t=>t===ct||(fz&&ct.length>=5&&lev(t,ct)<=1)||(fz&&ct.length>=8&&lev(t,ct)<=2))) hit++; }
     const sc=hit/cand.toks.length; if(sc<1&&!(cand.toks.length>=3&&sc>=.66)) continue;
     const tot=cand.toks.join("").length; if(tot<4) continue;
     if(!best||sc>best.sc||(sc===best.sc&&tot>best.tot)) best={sc,tot,key:cand.key};
-  }
-  return best;
-}
-const SENDER_RE=/\b(RETOUR|RETURN|EXPEDITEUR|EXP|SENDER|FROM|ORIGIN|SHIPPER|ENVOYEUR|CONSIGNOR)\b/;
-// debut du bloc destinataire : « TO » / « SHIP TO » (FedEx), « Adresse de livraison » (TNT)…
-const ANCHOR_RE=/^(TO|A|DESTINATAIRE|SHIP\s?TO|DELIVER(Y\s?TO)?|LIVRAISON)\b|\bDESTINATAIRE\b|\bADRESSE\s+(DE\s+)?LIVRAISON\b|\bSHIP\s?TO\b|\bDELIVER\s?TO\b|\bCONSIGNEE\b/;
-function cleanAddr(l){
-  const m=l.match(/\b\d{1,4}\b/); const w=l.search(STREET_WORDS);
-  let i=-1; if(m)i=m.index; if(w>=0&&(i<0||w<i))i=w;
-  return i>0?l.slice(i):l;
-}
-function findStreetIn(candLines,c4){
-  let best=null;
-  for(const l of candLines){
-    if(!STREET_WORDS.test(l)&&!/^\d/.test(l)){ // ligne sans type de voie : on ne la lit que si elle a au moins deux mots (rue seule sur sa ligne)
-      if(l.replace(/[^A-Z ]/g," ").split(/\s+/).filter(x=>x.length>=3).length<2) continue;
-    }
-    if(!STREET_WORDS.test(l)&&/\b\d{2}\s?\d{3}\b/.test(l)) continue; // ligne « code postal + ville »
-    if(SENDER_RE.test(l)) continue; // adresse de l'expediteur ou de retour
-    const b=bestStreetIn(l,c4); if(b&&(!best||b.sc>best.sc||(b.sc===best.sc&&b.tot>best.tot))) best=Object.assign(b,{line:l});
   }
   return best;
 }
@@ -291,52 +270,28 @@ function parseOcr(text,q){
   const out={};
   const y=up.match(/\b50([1-8])\s*[-–—]\s*\d{3,4}\b/); if(y) out.tz="0"+y[1];
   if(/COMMER[CÇ]ANT\s+PARTENAIRE|POINT\s+RELAIS/.test(up)) out.relais=true;
-  let t=lines.findIndex(l=>!SENDER_RE.test(l)&&ANCHOR_RE.test(l));
-  // code postal du destinataire : cherche partout en ignorant les lignes expediteur (leur CP est de toute facon hors secteur)
-  let cp=q.cp, cpIdx=-1;
-  for(let i=0;i<lines.length;i++){ if(SENDER_RE.test(lines[i])) continue; const m=lines[i].match(/\b(0[0-9]|83)\s?(\d{3})\b/); if(m&&SECTOR_CP.has(m[1]+m[2])){ if(!cp)cp=m[1]+m[2]; cpIdx=i; break; }}
-  if(cpIdx>=0&&t>cpIdx) t=-1; // un en-tete sous la ligne CP est du bruit de lecture
+  const t=lines.findIndex(l=>/^(TO|A|DESTINATAIRE|SHIP TO|DELIVERY|LIVRAISON)\b/.test(l)||/\bDESTINATAIRE\b/.test(l));
   const from=t>=0?t:0;
+  // code postal du destinataire (s'il n'est pas déjà connu)
+  let cp=q.cp;
+  if(!cp){ for(let i=from;i<lines.length;i++){const m=lines[i].match(/\b(0[0-9]|83)\s?(\d{3})\b/); if(m&&SECTOR_CP.has(m[1]+m[2])){cp=m[1]+m[2];break}} }
   if(cp) out.cp=cp;
   if(cp){
-    const c4=cp4(cp);
-    const cpRe=new RegExp("\\b"+cp.slice(0,2)+"\\s?"+cp.slice(2)+"\\b");
-    const cutCp=l=>{const i=l.search(cpRe);return i>=0?l.slice(0,i).trim():l}; // enleve « CP + ville » pour ne pas lire la ville comme une rue
-    const mk=(a,b)=>{const arr=[];for(let i=Math.max(a,0);i<b;i++){const x=cutCp(lines[i]);arr.push(x);if(i+1<b)arr.push(x+" "+cutCp(lines[i+1]))}return arr};
-    let best=null;
-    if(cpIdx>0) best=findStreetIn(mk(cpIdx-5,cpIdx),c4); // la rue est juste au-dessus de la ligne « CP + ville »
-    if(!best&&t>=0) best=findStreetIn(mk(from,cpIdx>from?cpIdx:lines.length),c4); // sinon sous l'en-tete destinataire
-    if(!best&&t>=0&&cpIdx>from) best=findStreetIn(mk(from,lines.length),c4); // dernier recours sous l'en-tete (jamais sans en-tete : risque de lire l'adresse expediteur)
-    if(best){ out.key=best.key; out.adresse=cleanAddr(best.line); }
+    const c4=cp4(cp); let best=null;
+    for(let i=from;i<lines.length;i++){
+      const l=lines[i]; if(!STREET_WORDS.test(l)&&!/^\d/.test(l)) continue;
+      if(!STREET_WORDS.test(l)&&/\b\d{2}\s?\d{3}\b/.test(l)) continue; // ligne « code postal + ville »
+      if(/\b(RETOUR|RETURN|EXP|EXPEDITEUR|SENDER|FROM|ORIGIN|SHIPPER)\b/.test(l)) continue; // adresse de l'expéditeur ou de retour
+      const b=bestStreetIn(l,c4); if(b&&(!best||b.sc>best.sc||(b.sc===best.sc&&b.tot>best.tot))) best=Object.assign(b,{line:l});
+    }
+    if(best){ out.key=best.key; out.adresse=best.line; }
   }
   return out;
-}
-// Redresse une photo prise de travers : on cherche l'angle ou le texte s'aligne horizontalement
-function deskew(c){
-  const w=320,h=Math.max(8,Math.round(c.height*w/c.width));
-  const s=document.createElement("canvas");s.width=w;s.height=h;
-  const g=s.getContext("2d",{willReadFrequently:true});g.drawImage(c,0,0,w,h);
-  const d=g.getImageData(0,0,w,h).data, xs=[], ys=[];
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=4*(y*w+x),v=.299*d[i]+.587*d[i+1]+.114*d[i+2];if(v<120){xs.push(x);ys.push(y)}}
-  if(xs.length<40)return c;
-  let ba=0,bv=-1;
-  for(let a=-6;a<=6.01;a+=0.5){
-    const r=a*Math.PI/180,cs=Math.cos(r),sn=Math.sin(r),rows={};
-    for(let i=0;i<xs.length;i++){const yy=Math.round(ys[i]*cs-xs[i]*sn);rows[yy]=(rows[yy]||0)+1}
-    let sc=0; for(const k in rows) sc+=rows[k]*rows[k]; // somme des carres : pic quand les lignes sont horizontales
-    if(sc>bv){bv=sc;ba=a}
-  }
-  if(Math.abs(ba)<0.6)return c;
-  const r2=document.createElement("canvas");r2.width=c.width;r2.height=c.height;
-  const g2=r2.getContext("2d");g2.fillStyle="#fff";g2.fillRect(0,0,r2.width,r2.height);
-  g2.translate(c.width/2,c.height/2);g2.rotate(-ba*Math.PI/180);g2.drawImage(c,-c.width/2,-c.height/2);
-  return r2;
 }
 // Corrige l'éclairage (ombres, carton) : chaque pixel est divisé par la luminosité moyenne autour de lui
 function flatten(src,max,rot){
   let c=prep(src,max);
   if(rot){const r=document.createElement("canvas");const q=rot%180!==0;r.width=q?c.height:c.width;r.height=q?c.width:c.height;const g=r.getContext("2d");g.translate(r.width/2,r.height/2);g.rotate(rot*Math.PI/180);g.drawImage(c,-c.width/2,-c.height/2);c=r}
-  c=deskew(c);
   const g=c.getContext("2d",{willReadFrequently:true}),W=c.width,H=c.height,im=g.getImageData(0,0,W,H),d=im.data;
   const s=document.createElement("canvas");s.width=Math.max(8,Math.round(W/24));s.height=Math.max(8,Math.round(H/24));
   const sg=s.getContext("2d",{willReadFrequently:true});sg.filter="blur(2px)";sg.drawImage(c,0,0,s.width,s.height);
@@ -347,19 +302,14 @@ function flatten(src,max,rot){
 function tiles(c){const W=c.width,H=c.height,out=[],cols=W>H?3:2,rows=W>H?2:3,tw=W/cols*1.35,th=H/rows*1.35;
   for(let r=0;r<rows;r++)for(let k=0;k<cols;k++){const x=Math.max(0,Math.min(W-tw,k*W/cols-(tw-W/cols)/2)),y=Math.max(0,Math.min(H-th,r*H/rows-(th-H/rows)/2));
     const t=document.createElement("canvas");t.width=tw;t.height=th;t.getContext("2d").drawImage(c,x,y,tw,th,0,0,tw,th);out.push(t)}return out}
-// Lecture par etapes : photo entiere en mode « texte epars » (mise en page etiquette), par morceaux, en bloc uniforme, puis tournee ; on s'arrete des que la rue est trouvee
+// Lecture par étapes : photo entière, puis par morceaux, puis tournée (étiquette de travers) ; on s'arrête dès que la rue est trouvée
 async function readLabel(src,q){
   const w=await getOcr(); let acc={}, all="";
   const tryText=t=>{all+="\n"+t; const o=parseOcr(all,q); acc=o; return o.key||o.tz};
-  const psm=async m=>{try{await w.setParameters({tessedit_pageseg_mode:m,preserve_interword_spaces:"1"})}catch(e){}};
-  const flat=flatten(src,2000,0);
-  await psm("11");
+  const flat=flatten(src,1800,0);
   if(tryText((await w.recognize(flat)).data.text)) return acc;
   for(const t of tiles(flat)){ if(tryText((await w.recognize(t)).data.text)) return acc; }
-  await psm("6"); // bloc uniforme : autre decoupage des lignes
-  if(tryText((await w.recognize(flat)).data.text)) return acc;
-  await psm("11");
-  for(const rot of [90,270,180]){ if(tryText((await w.recognize(flatten(src,2000,rot))).data.text)) return acc; }
+  for(const rot of [90,270,180]){ if(tryText((await w.recognize(flatten(src,1800,rot))).data.text)) return acc; }
   return acc;
 }
 
@@ -444,7 +394,7 @@ async function processParcel(codes,src){
       r=decide(q);
     }catch(e){ r=decide(q); r.how+=" · lecture du texte indisponible"; }
   }
-  if(!q.cp&&!q.adresse&&!q.tz){ r={zone:null,cands:[],how:"Étiquette illisible : prenez une photo nette de l'étiquette ou touchez la zone"}; }
+  if(!q.cp&&!q.adresse&&!q.tz){ r={zone:null,cands:[],how:"Étiquette illisible : rapprochez le colis ou touchez la zone"}; }
   showResult(q,r,codes,{dup}); return r;
 }
 
@@ -583,9 +533,6 @@ setTog(); renderCounts(); listInfo();
 
 // ---------- test (uniquement en local : ?test=photo.jpg) ----------
 window.__test=async(url)=>{const img=await loadImg(await (await fetch(url)).blob()); const t0=performance.now(); const r=await processImage(img); return {ms:Math.round(performance.now()-t0),zone:r.zone,how:r.how,adresse:last&&last.q.adresse,cp:last&&last.q.cp,tz:last&&last.q.tz}};
-</script>
-<script>
-if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
 </html>
