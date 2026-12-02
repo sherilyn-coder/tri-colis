@@ -67,6 +67,10 @@ input[type=search],.sled{width:100%;padding:12px;border-radius:10px;border:1px s
 .badge{flex:none;border-radius:6px;padding:5px 8px;font:700 .85rem var(--mono)}
 #file,#imp{display:none}
 .codes{font:500 .72rem var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.pick{margin-top:10px;display:flex;flex-direction:column;gap:6px;text-align:left}
+.pick input{width:100%;padding:12px;border-radius:10px;border:2px solid var(--brand);background:var(--panel);color:var(--fg);font:600 1rem var(--display)}
+.sug{display:flex;flex-direction:column;gap:4px}
+.sugb{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:8px;padding:10px;font:600 .95rem var(--display);cursor:pointer}
 </style>
 </head>
 <body>
@@ -333,8 +337,40 @@ function showResult(q,r,codes,opts){
   const list=(!r.zone&&r.cands&&r.cands.length)?r.cands:Object.keys(ZONES);
   list.forEach(z=>{if(z===r.zone)return;const b=el("button","chip","05"+z);b.type="button";b.style.background=ZONES[z].bg;b.style.color=ZONES[z].fg;b.onclick=()=>correct(z);fix.append(b)});
   tile.append(fix);
+  if(!r.zone) tile.append(streetPicker(q));
   if(!opts.silent) speak(r.zone,al);
   if(!opts.norecord) record(q,r);
+}
+// ---------- saisie de la rue quand elle n'a pas été lue ----------
+function titleKey(k){return k.toLowerCase().replace(/\b\w/g,c=>c.toUpperCase())}
+function suggestStreets(text,c4){
+  const toks=streetTok(text); if(!toks.length) return [];
+  const out=[];
+  for(const k of Object.keys(STREETS)){
+    const [c,key]=k.split("|"); if(c4&&c!==c4) continue; const kt=key.split(" ");
+    if(!toks.every(t=>kt.some(w=>w.startsWith(t)))) continue;
+    out.push({c,key,z:zoneOfStreet(c,key)}); if(out.length>=8) break;
+  }
+  return out;
+}
+function streetPicker(q){
+  const box=el("div","pick"); const c4=q.cp?cp4(q.cp):"";
+  const inp=el("input"); inp.type="search"; inp.placeholder="Ou tapez le début de la rue (ex. maub)"; inp.autocomplete="off"; inp.setAttribute("aria-label","Rue du destinataire");
+  const list=el("div","sug");
+  inp.addEventListener("input",()=>{
+    list.replaceChildren();
+    const s=suggestStreets(inp.value,c4);
+    if(!s.length&&inp.value.trim().length>2){list.append(el("p","note","Aucune rue trouvée"+(c4?" pour le "+q.cp:"")+"."));return}
+    s.forEach(({c,key,z})=>{const b=el("button","sugb");b.type="button";b.append(badge(z.zone),el("span",null,titleKey(key)+(c4?"":" ("+c+"x)")));
+      b.onclick=()=>pickStreet(c,key,z);list.append(b)});
+  });
+  box.append(inp,list); return box;
+}
+function pickStreet(c,key,z){ if(!last) return; const {q}=last;
+  q.adresse=titleKey(key); if(!q.cp) q.cp=c+"0";
+  if(q.track){byTrack[q.track]=z.zone;store.set("byTrack",byTrack)}
+  if(scans.length){const s=scans[scans.length-1];s.zone=z.zone;s.adresse=q.adresse;s.cp=s.cp||q.cp;s.how="Rue choisie à la main";store.set("scans-"+today,scans);renderCounts()}
+  showResult(q,{zone:z.zone,how:"Rue choisie à la main · "+z.how},null,{norecord:true});
 }
 function correct(z){ if(!last) return; const {q}=last;
   if(q.adresse){learned[cp4(q.cp)+"|"+streetKey(q.adresse)]=z;store.set("learned",learned)}
